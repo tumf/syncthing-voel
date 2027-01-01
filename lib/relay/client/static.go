@@ -37,7 +37,8 @@ func newStaticClient(uri *url.URL, certs []tls.Certificate, invitations chan pro
 	c := &staticClient{
 		uri: uri,
 
-		config: configForCerts(certs),
+		// VOEL patch: the id= pin is verified inside the TLS handshake (configForRelayURI).
+		config: configForRelayURI(certs, uri),
 
 		messageTimeout: time.Minute * 2,
 		connectTimeout: timeout,
