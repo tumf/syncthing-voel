@@ -15,24 +15,22 @@ endorsed by, the Syncthing project. For Syncthing itself, go to
 - Tag: `v2.2.0`
 - Commit: `4c7658921531133bfcb7f73679bf4263555d5332`
 
-To see every change: `git diff v2.2.0..voel/v2.2.0`
+To see every change: `git diff v2.2.0..voel/v2.2.0-app1.6`
 
-## Voel versions
+## Voel version
 
 | Voel (iOS) | Syncthing | Source |
 |---|---|---|
-| 1.4, 1.5 | v2.2.0, modified | branch `voel/v2.2.0` |
-| 1.3 | v2.1.3, modified | branch `voel/v2.1.3-app1.3` |
-| 1.2 | v2.1.3, modified | branch `voel/v2.1.3-app1.2` |
+| 1.6 | v2.2.0, modified | branch `voel/v2.2.0-app1.6` |
 
-Versions 1.4 and 1.5 use the same modified source. The rest of this file
-describes that source; the other branches have their own `VOEL.md`. If you use
-an older version of Voel, please update to the latest version from the App
-Store.
+For other versions of Voel, see `VOEL.md` on the branch `voel/v2.2.0`.
+Versions 1.4 and 1.5 use that branch. It has every change below except the
+last one, so `git diff voel/v2.2.0..voel/v2.2.0-app1.6` shows what version 1.6
+added.
 
 ## Changes
 
-Eight source files differ from `v2.2.0`. Comments next to the changes contain
+Nine source files differ from `v2.2.0`. Comments next to the changes contain
 the words `VOEL patch`.
 
 | Change | Files | Reason |
@@ -44,6 +42,7 @@ the words `VOEL patch`.
 | Turn STUN off when the STUN server list is empty, and no longer when NAT port mapping is off. | `lib/config/optionsconfiguration.go` | Makes the two settings independent. |
 | If a relay URL has an `id=` parameter, check the relay's ID during the TLS handshake. | `lib/relay/client/methods.go`, `lib/relay/client/static.go` | A relay with the wrong ID gets no relay message and no client certificate. |
 | Remove the `X-Syncthing-ID` header, and use fixed names instead of the short device ID in cookie names and the basic auth realm. | `lib/api/api.go` | Clients that have not authenticated do not need the device ID. |
+| Close a connection that is added to the model after the model has stopped, instead of registering it. | `lib/model/model.go` | Voel stops Syncthing and starts it again when a setting changes. A connection that arrived during the stop stayed open and unused, and the other device kept it as its primary connection, so nothing was synchronized for up to a few minutes. |
 
 Tests for these changes are in the files named `voel_*_test.go`. The change to
 `lib/api/api.go` has no test here.
