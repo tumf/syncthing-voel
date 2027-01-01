@@ -159,8 +159,11 @@ func (opts OptionsConfiguration) RequiresRestartOnly() OptionsConfiguration {
 	return optsCopy
 }
 
+// IsStunDisabled reports whether the STUN service may run. VOEL patch: STUN is its own switch, an
+// empty STUN server list, rather than following NATEnabled (UPnP/NAT-PMP port mapping), so the two
+// are independent effective controls. Upstream disabled STUN whenever NAT was off.
 func (opts OptionsConfiguration) IsStunDisabled() bool {
-	return opts.StunKeepaliveMinS < 1 || opts.StunKeepaliveStartS < 1 || !opts.NATEnabled
+	return opts.StunKeepaliveMinS < 1 || opts.StunKeepaliveStartS < 1 || len(opts.RawStunServers) == 0
 }
 
 func (opts OptionsConfiguration) ListenAddresses() []string {
