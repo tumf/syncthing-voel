@@ -22,8 +22,13 @@ To see every change: `git diff v2.2.0..voel/v2.2.0`
 | Voel (iOS) | Syncthing | Source |
 |---|---|---|
 | 1.4, 1.5 | v2.2.0, modified | branch `voel/v2.2.0` |
+| 1.3 | v2.1.3, modified | branch `voel/v2.1.3-app1.3` |
+| 1.2 | v2.1.3, modified | branch `voel/v2.1.3-app1.2` |
 
-Both versions use the same modified source.
+Versions 1.4 and 1.5 use the same modified source. The rest of this file
+describes that source; the other branches have their own `VOEL.md`. If you use
+an older version of Voel, please update to the latest version from the App
+Store.
 
 ## Changes
 
