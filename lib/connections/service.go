@@ -714,6 +714,7 @@ func (s *service) resolveDeviceAddrs(ctx context.Context, cfg config.DeviceConfi
 	if cfg.DisableOutbound {
 		return nil
 	}
+	relaysEnabled := s.cfg.Options().RelaysEnabled
 	var addrs []string
 	for _, addr := range cfg.Addresses {
 		if addr == "dynamic" {
@@ -725,6 +726,13 @@ func (s *service) resolveDeviceAddrs(ctx context.Context, cfg config.DeviceConfi
 		} else {
 			addrs = append(addrs, addr)
 		}
+	}
+	// VOEL patch: with public relay off, relay candidates (including ones discovery returned) are
+	// dropped here rather than reaching any dialer.
+	if !relaysEnabled {
+		addrs = slices.DeleteFunc(addrs, func(addr string) bool {
+			return strings.HasPrefix(strings.ToLower(strings.TrimSpace(addr)), "relay://")
+		})
 	}
 	return stringutil.UniqueTrimmedStrings(addrs)
 }
