@@ -363,14 +363,16 @@ func (s *service) Serve(ctx context.Context) error {
 
 	// Wrap everything in CSRF protection. The /rest prefix should be
 	// protected, other requests will grant cookies.
-	var handler http.Handler = newCsrfManager(s.id.Short().String(), "/rest", guiCfg, mux, s.miscDB)
+	// VOEL patch: the cookie name must not carry the short Device ID to callers without the API key.
+	var handler http.Handler = newCsrfManager(managementCookieScope, "/rest", guiCfg, mux, s.miscDB)
 
-	// Add our version and ID as a header to responses
-	handler = withDetailsMiddleware(s.id, handler)
+	// Add our version as a header to responses
+	handler = withDetailsMiddleware(handler)
 
 	// Wrap everything in basic auth, if user/password is set.
 	if guiCfg.IsAuthEnabled() {
-		tokenCookieManager := newTokenCookieManager(s.id.Short().String(), guiCfg, s.evLogger, s.miscDB)
+		// VOEL patch: keep the short Device ID out of the session cookie name and the 401 realm.
+		tokenCookieManager := newTokenCookieManager(managementCookieScope, guiCfg, s.evLogger, s.miscDB)
 		loginTokens := newTokenManager("logintokens", nil, 10*time.Second, 5)
 		authMW := newBasicAuthAndSessionMiddleware(tokenCookieManager, loginTokens, guiCfg, s.cfg.LDAP(), handler, s.evLogger)
 		handler = authMW
@@ -613,10 +615,13 @@ func noCacheMiddleware(h http.Handler) http.Handler {
 	})
 }
 
-func withDetailsMiddleware(id protocol.DeviceID, h http.Handler) http.Handler {
+// managementCookieScope replaces the short Device ID in cookie names and the auth realm.
+const managementCookieScope = "local"
+
+func withDetailsMiddleware(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Syncthing-Version", build.Version)
-		w.Header().Set("X-Syncthing-ID", id.String())
+		// VOEL patch: no X-Syncthing-ID header, unauthenticated responses must not disclose the Device ID.
 		h.ServeHTTP(w, r)
 	})
 }
