@@ -39,7 +39,9 @@ func GetInvitationFromRelay(ctx context.Context, uri *url.URL, id syncthingproto
 		return protocol.SessionInvitation{}, err
 	}
 
-	conn := tls.Client(rconn, configForCerts(certs))
+	// VOEL patch: an id= pin is verified during the handshake, before the client certificate or
+	// the ConnectRequest (and with it the peer's Device ID) is sent.
+	conn := tls.Client(rconn, configForRelayURI(certs, uri))
 	conn.SetDeadline(time.Now().Add(timeout))
 
 	if err := performHandshakeAndValidation(conn, uri); err != nil {
@@ -169,4 +171,32 @@ func configForCerts(certs []tls.Certificate) *tls.Config {
 			tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
 		},
 	}
+}
+
+// configForRelayURI is configForCerts plus, when the relay URI carries an id= pin, a
+// tls.Config.VerifyConnection that compares the relay certificate's Device ID to the pin.
+// VOEL patch: Go's TLS client runs VerifyConnection (even with InsecureSkipVerify) before it sends
+// its own Certificate message, so a relay that fails the pin never receives this device's
+// certificate, join request, token, connect request or session join. An unparsable pin fails the
+// handshake as well. performHandshakeAndValidation stays as the second check.
+func configForRelayURI(certs []tls.Certificate, uri *url.URL) *tls.Config {
+	cfg := configForCerts(certs)
+	pin := uri.Query().Get("id")
+	if pin == "" {
+		return cfg
+	}
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		relayID, err := syncthingprotocol.DeviceIDFromString(pin)
+		if err != nil {
+			return fmt.Errorf("relay address contains invalid verification id: %w", err)
+		}
+		if cl := len(cs.PeerCertificates); cl != 1 {
+			return fmt.Errorf("unexpected certificate count: %d", cl)
+		}
+		if remoteID := syncthingprotocol.NewDeviceID(cs.PeerCertificates[0].Raw); remoteID != relayID {
+			return fmt.Errorf("relay id does not match. Expected %v got %v", relayID, remoteID)
+		}
+		return nil
+	}
+	return cfg
 }
