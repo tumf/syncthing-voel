@@ -106,13 +106,22 @@ func (m *manager) removeLocked(identity string) {
 // Lookup attempts to resolve the device ID using any of the added Finders,
 // while obeying the cache settings.
 func (m *manager) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addresses []string, err error) {
+	// VOEL patch: the finders are snapshotted under the read lock and consulted without it. A finder
+	// lookup is network I/O bounded only by its own request timeout, and holding the lock across it
+	// made CommitConfiguration - which every configuration change waits for - and ChildErrors and
+	// Cache queued behind that write lock wait for an unanswered discovery server.
 	m.mut.RLock()
+	finders := make([]cachedFinder, 0, len(m.finders))
 	for _, finder := range m.finders {
+		finders = append(finders, finder)
+	}
+	m.mut.RUnlock()
+
+	for _, finder := range finders {
 		if addrs, err := finder.Lookup(ctx, deviceID); err == nil {
 			addresses = append(addresses, addrs...)
 		}
 	}
-	m.mut.RUnlock()
 
 	addresses = stringutil.UniqueTrimmedStrings(addresses)
 	slices.Sort(addresses)
