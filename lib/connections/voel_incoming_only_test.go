@@ -56,3 +56,18 @@ func TestVoelIncomingOnlyResolvesNothingWithoutLookup(t *testing.T) {
 		t.Fatalf("ordinary peer resolved %v after %d lookups", got, finder.lookups.Load())
 	}
 }
+
+func TestVoelRelayCandidatesDroppedWhenRelaysDisabled(t *testing.T) {
+	answer := []string{"relay://203.0.113.5:22067/?id=X", "tcp://192.0.2.10:22000", "RELAY://203.0.113.6:22067"}
+	peer := protocol.DeviceID{2}
+	device := config.DeviceConfiguration{DeviceID: peer, Addresses: []string{"dynamic", "relay://203.0.113.9:22067"}}
+
+	off := voelService(false, &voelCountingFinder{answer: answer})
+	if got := off.resolveDeviceAddrs(context.Background(), device); !reflect.DeepEqual(got, []string{"tcp://192.0.2.10:22000"}) {
+		t.Fatalf("relay-off resolved %v", got)
+	}
+	on := voelService(true, &voelCountingFinder{answer: answer}, "default")
+	if got := on.resolveDeviceAddrs(context.Background(), device); len(got) != 4 {
+		t.Fatalf("relay-on resolved %v", got)
+	}
+}

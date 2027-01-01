@@ -714,6 +714,7 @@ func (s *service) resolveDeviceAddrs(ctx context.Context, cfg config.DeviceConfi
 	if cfg.DisableOutbound {
 		return nil
 	}
+	opts := s.cfg.Options()
 	var addrs []string
 	for _, addr := range cfg.Addresses {
 		if addr == "dynamic" {
@@ -726,7 +727,112 @@ func (s *service) resolveDeviceAddrs(ctx context.Context, cfg config.DeviceConfi
 			addrs = append(addrs, addr)
 		}
 	}
+	// VOEL patch: relay candidates (including ones discovery returned or a cache held) pass only
+	// the private relay allowlist; the rest are dropped here rather than reaching any dialer.
+	allow := newRelayCandidateAllowlist(opts)
+	addrs = slices.DeleteFunc(addrs, func(addr string) bool {
+		return !allow.allowed(addr)
+	})
 	return stringutil.UniqueTrimmedStrings(addrs)
+}
+
+// relayCandidateAllowlist is the VOEL patch dial allowlist for relay:// candidates. It is derived
+// from the effective listen set once per resolve, so the only writer of that set (the embedding
+// runtime) cannot produce a second, disagreeing source:
+//   - relays disabled: every relay candidate is dropped;
+//   - a dynamic+http(s) pool listener present: public relay is permitted, every relay candidate
+//     is kept (upstream behaviour);
+//   - otherwise: a candidate is kept only when its lowercased host, port and single id equal a
+//     static relay:// listen entry. Unparsable, id-less, extra-query (token) candidates,
+//     dynamic+* pool candidates and unknown relays are dropped.
+//
+// Other (tcp://, quic://) candidates always pass.
+type relayCandidateAllowlist struct {
+	enabled bool
+	public  bool
+	static  map[relayCandidateKey]struct{}
+}
+
+type relayCandidateKey struct {
+	host string
+	port string
+	id   protocol.DeviceID
+}
+
+func newRelayCandidateAllowlist(opts config.OptionsConfiguration) relayCandidateAllowlist {
+	allow := relayCandidateAllowlist{enabled: opts.RelaysEnabled, static: map[relayCandidateKey]struct{}{}}
+	if !allow.enabled {
+		return allow
+	}
+	for _, listen := range opts.ListenAddresses() {
+		scheme, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(listen)), "://")
+		switch scheme {
+		case "dynamic+http", "dynamic+https":
+			allow.public = true
+		case "relay":
+			if key, ok := relayCandidateKeyOf(listen); ok {
+				allow.static[key] = struct{}{}
+			}
+		}
+	}
+	return allow
+}
+
+func relayCandidateAllowed(opts config.OptionsConfiguration, addr string) bool {
+	return newRelayCandidateAllowlist(opts).allowed(addr)
+}
+
+func (a relayCandidateAllowlist) allowed(addr string) bool {
+	lower := strings.ToLower(strings.TrimSpace(addr))
+	if strings.HasPrefix(lower, "dynamic+") {
+		// A pool is never a dial candidate unless the public pool itself is permitted.
+		return a.enabled && a.public
+	}
+	if !strings.HasPrefix(lower, "relay://") {
+		return true
+	}
+	if !a.enabled {
+		return false
+	}
+	if a.public {
+		return true
+	}
+	key, ok := relayCandidateKeyOf(addr)
+	if !ok {
+		return false
+	}
+	_, ok = a.static[key]
+	return ok
+}
+
+// relayCandidateKeyOf canonicalises a relay:// URI to (lowercased host without a trailing dot, IP
+// in canonical form, explicit port, id). Anything but an empty or "/" path, userinfo, a fragment,
+// a missing port, a missing or malformed id, or any query key other than one id fails.
+func relayCandidateKeyOf(raw string) (relayCandidateKey, bool) {
+	uri, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(uri.Scheme, "relay") || uri.User != nil || uri.Fragment != "" || uri.Opaque != "" {
+		return relayCandidateKey{}, false
+	}
+	if uri.Path != "" && uri.Path != "/" {
+		return relayCandidateKey{}, false
+	}
+	host, port := uri.Hostname(), uri.Port()
+	if host == "" || port == "" {
+		return relayCandidateKey{}, false
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	}
+	query, err := url.ParseQuery(uri.RawQuery)
+	if err != nil || len(query) != 1 || len(query["id"]) != 1 {
+		return relayCandidateKey{}, false
+	}
+	id, err := protocol.DeviceIDFromString(query["id"][0])
+	if err != nil {
+		return relayCandidateKey{}, false
+	}
+	return relayCandidateKey{host: host, port: port, id: id}, true
 }
 
 type lanChecker struct {
