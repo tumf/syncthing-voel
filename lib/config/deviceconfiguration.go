@@ -37,6 +37,9 @@ type DeviceConfiguration struct {
 	RemoteGUIPort            int               `json:"remoteGUIPort" xml:"remoteGUIPort"`
 	RawNumConnections        int               `json:"numConnections" xml:"numConnections"`
 	Group                    string            `json:"group" xml:"group,attr,omitempty"`
+	// DisableOutbound marks an incoming-only peer (VOEL patch): no discovery lookup, cached address,
+	// or dial is ever attempted for it, while authenticated inbound connections stay accepted.
+	DisableOutbound bool `json:"disableOutbound" xml:"disableOutbound,omitempty"`
 }
 
 func (cfg DeviceConfiguration) Copy() DeviceConfiguration {
@@ -51,7 +54,7 @@ func (cfg DeviceConfiguration) Copy() DeviceConfiguration {
 }
 
 func (cfg *DeviceConfiguration) prepare(sharedFolders []string) {
-	if len(cfg.Addresses) == 0 || len(cfg.Addresses) == 1 && cfg.Addresses[0] == "" {
+	if !cfg.DisableOutbound && (len(cfg.Addresses) == 0 || len(cfg.Addresses) == 1 && cfg.Addresses[0] == "") {
 		cfg.Addresses = []string{"dynamic"}
 	}
 

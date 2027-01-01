@@ -710,6 +710,11 @@ func (s *service) resolveDialTargets(ctx context.Context, now time.Time, cfg con
 }
 
 func (s *service) resolveDeviceAddrs(ctx context.Context, cfg config.DeviceConfiguration) []string {
+	// VOEL patch: an incoming-only peer resolves to nothing before discovery or its cache is
+	// consulted, so no outbound dial can be scheduled for it.
+	if cfg.DisableOutbound {
+		return nil
+	}
 	var addrs []string
 	for _, addr := range cfg.Addresses {
 		if addr == "dynamic" {
