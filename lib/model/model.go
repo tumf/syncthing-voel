@@ -176,6 +176,9 @@ type model struct {
 	deviceDownloads                map[protocol.DeviceID]*deviceDownloadState
 	remoteFolderStates             map[protocol.DeviceID]map[string]remoteFolderState // deviceID -> folders
 	indexHandlers                  *serviceMap[protocol.DeviceID, *indexHandlerRegistry]
+	// stopped is set once serve has begun closing every connection (VOEL patch). A model is served
+	// once - serve closes the started channel - so it is never cleared.
+	stopped bool
 
 	// for testing only
 	foldersRunning atomic.Int32
@@ -315,13 +318,17 @@ func (m *model) initFolders(cfg config.Configuration) error {
 }
 
 func (m *model) closeAllConnectionsAndWait() {
-	m.mut.RLock()
+	// VOEL patch: the list of connections to close is final. The connections service can still hand
+	// one over after it is taken; AddConnection reads this under the same lock and closes that one
+	// itself, instead of registering a connection nothing will ever close or start.
+	m.mut.Lock()
+	m.stopped = true
 	closed := make([]chan struct{}, 0, len(m.connections))
 	for connID, conn := range m.connections {
 		closed = append(closed, m.closed[connID])
 		go conn.Close(errStopped)
 	}
-	m.mut.RUnlock()
+	m.mut.Unlock()
 	for _, c := range closed {
 		<-c
 	}
@@ -2308,6 +2315,16 @@ func (m *model) AddConnection(conn protocol.Connection, hello protocol.Hello) {
 	closed := make(chan struct{})
 
 	m.mut.Lock()
+
+	// VOEL patch: a stopped model closes what it is handed. Registered, the connection would stay
+	// open with nobody serving it: the peer keeps it as its primary connection and treats every
+	// later one - to the model that replaced this one - as secondary, so nothing syncs until the
+	// peer's own receive timeout drops it.
+	if m.stopped {
+		m.mut.Unlock()
+		go conn.Close(errStopped)
+		return
+	}
 
 	m.connections[connID] = conn
 	m.closed[connID] = closed
