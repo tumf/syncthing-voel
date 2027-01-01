@@ -108,6 +108,25 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 		}
 	}
 
+	// VOEL patch: an id pin is verified during the TLS handshake, before any HTTP request or client
+	// certificate is disclosed, and no redirect is ever followed (same-origin included).
+	var verifyConnection func(tls.ConnectionState) error
+	if opts.id != "" {
+		verifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("security: no certificates")
+			}
+			if !protocol.NewDeviceID(cs.PeerCertificates[0].Raw).Equals(devID) {
+				return errors.New("security: incorrect device id")
+			}
+			return nil
+		}
+	}
+
+	rejectRedirect := func(_ *http.Request, _ []*http.Request) error {
+		return errors.New("security: discovery redirects not allowed")
+	}
+
 	// The http.Client used for announcements. It needs to have our
 	// certificate to prove our identity, and may or may not verify the server
 	// certificate depending on the insecure setting.
@@ -118,13 +137,15 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 		dialContext = dialer.DialContext
 	}
 	var announceClient httpClient = &contextClient{&http.Client{
-		Timeout: requestTimeout,
+		Timeout:       requestTimeout,
+		CheckRedirect: rejectRedirect,
 		Transport: http2EnabledTransport(&http.Transport{
 			DialContext:       dialContext,
 			Proxy:             http.ProxyFromEnvironment,
 			DisableKeepAlives: true, // announcements are few and far between, so don't keep the connection open
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: opts.insecure,
+				VerifyConnection:   verifyConnection,
 				Certificates:       []tls.Certificate{cert},
 				MinVersion:         tls.VersionTLS12,
 				ClientSessionCache: tls.NewLRUClientSessionCache(0),
@@ -138,13 +159,15 @@ func NewGlobal(server string, cert tls.Certificate, addrList AddressLister, evLo
 	// The http.Client used for queries. We don't need to present our
 	// certificate here, so lets not include it. May be insecure if requested.
 	var queryClient httpClient = &contextClient{&http.Client{
-		Timeout: requestTimeout,
+		Timeout:       requestTimeout,
+		CheckRedirect: rejectRedirect,
 		Transport: http2EnabledTransport(&http.Transport{
 			DialContext:     dialer.DialContext,
 			Proxy:           http.ProxyFromEnvironment,
 			IdleConnTimeout: time.Second,
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: opts.insecure,
+				VerifyConnection:   verifyConnection,
 				MinVersion:         tls.VersionTLS12,
 				ClientSessionCache: tls.NewLRUClientSessionCache(0),
 			},
